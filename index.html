@@ -133,7 +133,7 @@
   .cat-title{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 16px;min-width:0}
   .disc{flex:1 1 150px;min-width:0;font-size:.76rem;line-height:1.3;color:var(--cream);letter-spacing:.02em}
   .disc b{color:var(--order);font-weight:700}
-  @media(min-width:900px){.cat-head{grid-template-columns:auto 1fr auto}.cat-head #sizeTabs{justify-self:center}.disc{flex:0 1 auto;font-size:.8rem}}
+  @media(min-width:900px){.cat-head{grid-template-columns:auto 1fr auto}.cat-head #sizeTabs,.cat-head #catTabs{justify-self:center}.disc{flex:0 1 auto;font-size:.8rem}}
   .tabs{display:flex;align-items:center;gap:22px}
   .tabs[hidden]{display:none}
   .tlab{font-size:.68rem;letter-spacing:.14em;text-transform:uppercase;color:var(--muted)}
@@ -343,6 +343,7 @@
   <div class="cat-head">
     <div class="cat-title"><h2>Catálogo</h2></div>
     <div class="tabs" id="sizeTabs" role="group" aria-label="Filtrar por talla"><span class="tlab">Talla</span></div>
+    <div class="tabs" id="catTabs" role="group" aria-label="Filtrar por tipo" hidden></div>
     <div class="tabs" id="tabs" role="group" aria-label="Filtrar por disponibilidad">
       <button type="button" class="tab on" data-f="all">Todas</button>
       <button type="button" class="tab" data-f="disponible">Disponibles</button>
@@ -552,6 +553,8 @@ const SIZE_FILTERS = ["S", "M", "L"];
    dorsal:   (opcional) false = esa camiseta disponible viene SIN dorsal (si no lo pones, se dice que incluye dorsal)
    sale:    (opcional) false = esa camiseta se muestra sin oferta, solo con su precio
    status:  "disponible" | "encargo" (por encargo) | "agotada"
+   cat:     (opcional) en las de por encargo: "liga", "seleccion" o "retro". Si no lo pones se adivina:
+            si el nombre lleva "Retro" es retro; si es un país de SELECCIONES es selección; si no, liga (club)
    sizes:   (opcional) tallas propias de esa camiseta; si no lo pones se usan las de SIZES según el estado
    img:     (opcional) ruta de una imagen subida al repositorio, ej. "fotos/01.jpg" (se usa en vez de Drive)
    hero:    (opcional) true = solo aparecen en el recuadro de la portada las que lo tengan. Si ninguna lo tiene, salen TODAS.
@@ -875,6 +878,20 @@ const matchesQuery = s => { const h = hayOf(s); return queryWords().every(w => h
 const tabOf = s => statusOf(s) === "agotada" ? "disponible" : statusOf(s);
 const matchesWith = (s, f, z) => !isEmpty(s) && (searching() ? matchesQuery(s) : (f === "all" ? tabOf(s) !== "encargo" : tabOf(s) === f)) && (z === "all" || sizesOf(s).includes(z));
 
+/* tipo de las camisetas por encargo: Ligas (clubes), Selecciones o Retros */
+const SELECCIONES = ["venezuela", "portugal", "francia", "italia", "espana", "argentina", "alemania", "escocia", "inglaterra", "brasil", "colombia", "mexico", "uruguay", "chile", "peru", "ecuador", "paraguay", "bolivia", "estados unidos", "holanda", "paises bajos", "belgica", "croacia", "japon", "marruecos", "corea", "suiza", "dinamarca", "gales", "irlanda", "nigeria", "senegal", "camerun", "ghana", "costa rica", "jamaica", "canada", "australia", "suecia", "noruega", "polonia", "turquia", "austria", "serbia", "grecia", "rusia"];
+const CAT_TABS = [["all", "Todas"], ["liga", "Ligas"], ["seleccion", "Selecciones"], ["retro", "Retros"]];
+const catOf = s => {
+  const c = norm(s.cat);
+  if (c) return c.startsWith("sel") ? "seleccion" : c.startsWith("ret") ? "retro" : "liga";
+  const n = norm(s.name);
+  if (/\bretro\b/.test(n)) return "retro";
+  return SELECCIONES.some(p => new RegExp("\\b" + p + "\\b").test(n)) ? "seleccion" : "liga";
+};
+let catF = "all";
+const catOn = () => filter === "encargo" && !searching();
+const matchesCat = (s, c) => !catOn() || c === "all" || catOf(s) === c;
+
 function renderGrid() {
   const grid = $("#grid");
   grid.innerHTML = "";
@@ -883,7 +900,7 @@ function renderGrid() {
   SHIRTS.forEach((s, i) => {
     const empty = isEmpty(s);
     const stt = statusOf(s);
-    if (empty ? (filter !== "all" || sizeF !== "all" || searching()) : !matchesWith(s, filter, sizeF)) return;
+    if (empty ? (filter !== "all" || sizeF !== "all" || searching()) : !(matchesWith(s, filter, sizeF) && matchesCat(s, catF))) return;
 
     const el = document.createElement("div");
     el.className = "card" + (empty ? " placeholder" : "") + (!empty && stt === "agotada" ? " soldout" : "");
@@ -926,6 +943,12 @@ function renderGrid() {
 /* marca la opción activa y apaga las que no darían ninguna camiseta */
 function renderTabs() {
   $("#sizeTabs").hidden = filter === "encargo" && !searching();
+  $("#catTabs").hidden = !catOn();
+  document.querySelectorAll("#catTabs .tab").forEach(b => {
+    const n = SHIRTS.filter(s => matchesWith(s, "encargo", "all") && (b.dataset.k === "all" || catOf(s) === b.dataset.k)).length;
+    b.classList.toggle("on", b.dataset.k === catF);
+    b.disabled = n === 0 && b.dataset.k !== catF;
+  });
   document.querySelectorAll("#tabs .tab").forEach(b => {
     const n = SHIRTS.filter(s => matchesWith(s, b.dataset.f, sizeF)).length;
     b.classList.toggle("on", !searching() && b.dataset.f === filter);
@@ -942,6 +965,12 @@ $("#tabs").innerHTML = [["all", "Todas"], ["disponible", "Disponibles"], ["encar
   .map(([f, t]) => `<button type="button" class="tab" data-f="${f}">${t}</button>`).join("");
 $("#sizeTabs").insertAdjacentHTML("beforeend",
   SIZE_FILTERS.map(z => `<button type="button" class="tab" data-z="${z}">${z}</button>`).join(""));
+$("#catTabs").innerHTML = CAT_TABS.map(([k, t]) => `<button type="button" class="tab" data-k="${k}">${t}</button>`).join("");
+$("#catTabs").addEventListener("click", e => {
+  const b = e.target.closest(".tab"); if (!b || b.disabled) return;
+  catF = b.dataset.k;
+  renderGrid();
+});
 
 const qInput = $("#q"), qClear = $("#qx");
 let qTimer = null;
@@ -955,6 +984,7 @@ $("#tabs").addEventListener("click", e => {
   const b = e.target.closest(".tab"); if (!b || b.disabled) return;
   clearSearch();
   filter = b.dataset.f;
+  catF = "all";
   if (filter === "encargo") sizeF = "all";   // en "Por encargo" no se filtra por talla
   renderGrid();
 });
@@ -1159,7 +1189,7 @@ $("#versGrid").innerHTML = ["fan", "jugador"].map(k => {
 /* "Personaliza tu camisa": abre el catálogo en la pestaña "Por encargo" */
 $("#persBtn").addEventListener("click", e => {
   e.preventDefault();
-  clearSearch(); filter = "encargo"; sizeF = "all"; renderGrid();
+  clearSearch(); filter = "encargo"; sizeF = "all"; catF = "all"; renderGrid();
   $("#catalogo").scrollIntoView({ behavior: "smooth" });
 });
 showHero(0); startHero();
